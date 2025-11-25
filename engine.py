@@ -87,20 +87,68 @@ class PhysicsSystem(System):
         new_x = entity.position.rect.x
         new_y = entity.position.rect.y
 
+        # 体力消耗和恢复逻辑
+        if entity.type == 'player':
+            # 增加计时器
+            entity.stamina_timer += 1
+            
+            # 检测是否处于静止状态或普通行走状态（非奔跑）
+            is_idle_or_normal_walk = (not entity.intention.moveLeft and not entity.intention.moveRight) or \
+                                     (entity.intention.moveLeft or entity.intention.moveRight) and not entity.is_running
+            
+            # 每秒60帧的恢复体力（每15帧恢复2点，约等于每秒8点）
+            if is_idle_or_normal_walk and entity.stamina < entity.max_stamina and entity.stamina_timer % 15 == 0:
+                entity.stamina = min(entity.max_stamina, entity.stamina + 2)  # 每15帧恢复2点体力
+            
+            # 每秒60帧的奔跑消耗体力（每6帧消耗1点，约等于每秒10点）
+            if entity.is_running and (entity.intention.moveLeft or entity.intention.moveRight) and entity.stamina > 0 and entity.stamina_timer % 6 == 0:
+                entity.stamina = max(0, entity.stamina - 1)  # 每6帧消耗1点体力
+                if entity.stamina == 0:
+                    entity.is_running = False  # 体力耗尽时停止奔跑
+
         if entity.intention is not None:
+            move_speed = 2  # 基础移动速度
+            
+            # 奔跑时的移动速度
+            if entity.is_running and entity.stamina > 0:
+                move_speed = 3.5  # 奔跑速度更快
+            
             if entity.intention.moveLeft:
-                new_x -= 2
+                new_x -= move_speed
                 entity.direction = 'left'
                 entity.state = 'walking'
             if entity.intention.moveRight:
-                new_x += 2
+                new_x += move_speed
                 entity.direction = 'right'
                 entity.state = 'walking'
             if not entity.intention.moveLeft and not entity.intention.moveRight:
                 entity.state = 'idle'
-            if entity.intention.jump and entity.on_ground:
-                globals.soundManager.playSound('jump')
-                entity.speed = -5
+            
+            # 跳跃逻辑（包括二段跳）
+            if entity.intention.jump:
+                if entity.on_ground and entity.stamina >= 15 and not getattr(entity, 'jump_pressed', False):
+                    # 普通跳跃（检测跳跃键是否刚刚按下）
+                    globals.soundManager.playSound('jump')
+                    entity.speed = -5
+                    entity.stamina = max(0, entity.stamina - 15)  # 消耗15点体力
+                    entity.has_jumped = True  # 标记已经执行过跳跃
+                    entity.double_jump_available = True  # 重置二段跳可用性
+                    entity.jump_pressed = True  # 标记跳跃键已按下
+                    print("Normal jump executed!")
+                elif not entity.on_ground and entity.has_jumped and entity.double_jump_available and entity.stamina >= 25 and not getattr(entity, 'jump_pressed', False):
+                    # 二段跳（只有在已经执行过普通跳跃后才能使用）
+                    globals.soundManager.playSound('jump')
+                    entity.speed = -5
+                    entity.stamina = max(0, entity.stamina - 25)  # 消耗25点体力
+                    entity.double_jump_available = False  # 标记二段跳已使用
+                    entity.jump_pressed = True  # 标记跳跃键已按下
+                    print("Double jump executed!")
+                elif not entity.on_ground and entity.has_jumped and entity.double_jump_available and entity.stamina < 25 and not getattr(entity, 'jump_pressed', False):
+                    # 体力不足以进行二段跳
+                    print("Stamina too low for double jump")
+            else:
+                # 跳跃键释放时重置状态
+                entity.jump_pressed = False
 
         # horizontal movement
 
@@ -145,6 +193,10 @@ class PhysicsSystem(System):
                     # stick the player to the platform
                     entity.position.rect.y = platform[1] - entity.position.rect.height
                     entity.on_ground = True
+                    # 重置跳跃和二段跳状态
+                    if entity.type == 'player':
+                        entity.has_jumped = False  # 重置跳跃状态
+                        entity.double_jump_available = True  # 重置二段跳可用性
                 break
 
         if y_collision == False:
@@ -184,7 +236,12 @@ class InputSystem(System):
         if inputStream.keyboard.isKeyDown(entity.input.b2):
             entity.intention.zoomIn = True
         else:
-            entity.intention.zoomIn = False 
+            entity.intention.zoomIn = False
+        # shift = running (检测左Shift键)
+        if inputStream.keyboard.isKeyDown(pygame.K_LSHIFT):
+            entity.is_running = True
+        else:
+            entity.is_running = False 
 
 class CollectionSystem(System):
     def check(self, entity):
@@ -284,6 +341,36 @@ class CameraSystem(System):
         if entity.battle is not None:
             for l in range(entity.battle.lives):
                 screen.blit(utils.heart_image, (entity.camera.rect.x + 200 + (l*50),entity.camera.rect.y + 10))
+
+        # stamina bar (体力条)
+        if entity.type == 'player':
+            stamina_bar_width = 200
+            stamina_bar_height = 20
+            stamina_bar_x = entity.camera.rect.x + 10
+            stamina_bar_y = entity.camera.rect.y + 50
+            
+            # 体力条背景
+            pygame.draw.rect(screen, globals.DARK_GREY, 
+                           (stamina_bar_x, stamina_bar_y, stamina_bar_width, stamina_bar_height))
+            
+            # 体力条前景（根据当前体力值）
+            stamina_percentage = entity.stamina / entity.max_stamina
+            stamina_fill_width = int(stamina_bar_width * stamina_percentage)
+            
+            # 根据体力值改变颜色
+            if entity.stamina >= 50:
+                stamina_color = globals.GREEN
+            elif entity.stamina >= 25:
+                stamina_color = (255, 255, 0)  # 黄色
+            else:
+                stamina_color = (255, 0, 0)  # 红色
+            
+            pygame.draw.rect(screen, stamina_color,
+                           (stamina_bar_x, stamina_bar_y, stamina_fill_width, stamina_bar_height))
+            
+            # 体力数值文字
+            utils.drawText(screen, f"Stamina: {int(entity.stamina)}/{entity.max_stamina}", 
+                         stamina_bar_x + stamina_bar_width + 10, stamina_bar_y, globals.WHITE, 255)
 
         # unset clipping rectangle
         screen.set_clip(None)
@@ -391,4 +478,12 @@ class Entity:
         self.acceleration = 0
         self.effect = None
         self.reset = resetEntity
+        # 体力系统相关属性
+        self.stamina = 100  # 当前体力
+        self.max_stamina = 100  # 最大体力
+        self.double_jump_available = True  # 二段跳是否可用
+        self.is_running = False  # 是否正在奔跑
+        self.has_jumped = False  # 是否已经执行过跳跃（用于二段跳检测）
+        self.stamina_timer = 0  # 体力消耗/恢复计时器
+        self.jump_pressed = False  # 跳跃键是否已按下（防止长按连续跳跃）
 

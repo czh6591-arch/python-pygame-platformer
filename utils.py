@@ -172,10 +172,18 @@ def resetPlayer(entity):
     entity.position.rect.y = entity.position.initial.y
     entity.speed = 0
     entity.acceleration = 0.2
-    entity.camera.setWorldPos(entity.position.initial.x, entity.position.initial.y)
+    if hasattr(entity, 'camera') and entity.camera:
+        entity.camera.setWorldPos(entity.position.initial.x, entity.position.initial.y)
     entity.direction = 'right'
     entity.animations.alpha = 255
     entity.effect = None
+    # 重置体力系统
+    entity.stamina = entity.max_stamina  # 重置体力到最大值
+    entity.double_jump_available = True  # 重置二段跳状态
+    entity.is_running = False  # 重置奔跑状态
+    entity.has_jumped = False  # 重置跳跃状态
+    entity.stamina_timer = 0  # 重置体力计时器
+    entity.jump_pressed = False  # 重置跳跃键状态
 
 def makePlayer(x,y):
     entity = engine.Entity()
