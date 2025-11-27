@@ -87,20 +87,65 @@ class PhysicsSystem(System):
         new_x = entity.position.rect.x
         new_y = entity.position.rect.y
 
+        # 新增：处理体力恢复和消耗
+        if entity.type == 'player':
+            # 奔跑消耗体力
+            if entity.intention.run and (entity.intention.moveLeft or entity.intention.moveRight):
+                if entity.stamina >= 10 / 60:  # 每秒消耗10点，按60fps计算
+                    entity.stamina -= 10 / 60
+                    entity.is_running = True
+                    # 奔跑时移动速度增加
+                    if entity.intention.moveLeft:
+                        new_x -= 4
+                    if entity.intention.moveRight:
+                        new_x += 4
+                else:
+                    entity.is_running = False
+            else:
+                entity.is_running = False
+                # 体力恢复：静止或普通行走时
+                if entity.state == 'idle' or entity.state == 'walking':
+                    entity.stamina = min(entity.max_stamina, entity.stamina + 8 / 60)  # 每秒恢复8点，按60fps计算
+
         if entity.intention is not None:
-            if entity.intention.moveLeft:
+            if entity.intention.moveLeft and not entity.is_running:
                 new_x -= 2
                 entity.direction = 'left'
                 entity.state = 'walking'
-            if entity.intention.moveRight:
+            if entity.intention.moveRight and not entity.is_running:
                 new_x += 2
                 entity.direction = 'right'
                 entity.state = 'walking'
             if not entity.intention.moveLeft and not entity.intention.moveRight:
                 entity.state = 'idle'
-            if entity.intention.jump and entity.on_ground:
-                globals.soundManager.playSound('jump')
-                entity.speed = -5
+            
+            # 新增：处理跳跃的体力消耗
+            if entity.type == 'player':
+                # 普通跳跃
+                if entity.intention.jump and entity.on_ground and entity.stamina >= 15:
+                    globals.soundManager.playSound('jump')
+                    entity.speed = -5
+                    entity.stamina -= 15
+                    entity.can_double_jump = True  # 允许二段跳
+                    # 重置跳跃意图以避免重复触发
+                    entity.intention.jump = False
+                # 二段跳
+                elif entity.intention.jump and not entity.on_ground and entity.can_double_jump and entity.stamina >= 25:
+                    globals.soundManager.playSound('jump')
+                    entity.speed = -5
+                    entity.stamina -= 25
+                    entity.can_double_jump = False  # 已经使用了二段跳
+                    # 重置跳跃意图以避免重复触发
+                    entity.intention.jump = False
+                # 体力不足时的处理
+                elif entity.intention.jump and not entity.on_ground and entity.can_double_jump and entity.stamina < 25:
+                    print("Stamina too low for double jump")
+                    entity.intention.jump = False
+            else:
+                # 非玩家实体的跳跃（保持原有逻辑）
+                if entity.intention.jump and entity.on_ground:
+                    globals.soundManager.playSound('jump')
+                    entity.speed = -5
 
         # horizontal movement
 
@@ -133,6 +178,7 @@ class PhysicsSystem(System):
             entity.position.rect.height)
         
         y_collision = False
+        was_on_ground = entity.on_ground
         entity.on_ground = False
 
         #...check against every platform
@@ -149,6 +195,10 @@ class PhysicsSystem(System):
 
         if y_collision == False:
             entity.position.rect.y = int(new_y)
+        
+        # 新增：落地时重置二段跳状态
+        if entity.type == 'player' and not was_on_ground and entity.on_ground:
+            entity.can_double_jump = False
         
         # reset intentions
         if entity.intention is not None:
@@ -185,6 +235,11 @@ class InputSystem(System):
             entity.intention.zoomIn = True
         else:
             entity.intention.zoomIn = False 
+        # 新增：Shift键控制奔跑
+        if inputStream.keyboard.isKeyDown(pygame.K_LSHIFT) or inputStream.keyboard.isKeyDown(pygame.K_RSHIFT):
+            entity.intention.run = True
+        else:
+            entity.intention.run = False
 
 class CollectionSystem(System):
     def check(self, entity):
@@ -284,6 +339,16 @@ class CameraSystem(System):
         if entity.battle is not None:
             for l in range(entity.battle.lives):
                 screen.blit(utils.heart_image, (entity.camera.rect.x + 200 + (l*50),entity.camera.rect.y + 10))
+        
+        # 新增：体力条显示
+        if entity.type == 'player':
+            # 体力条背景
+            pygame.draw.rect(screen, globals.BLACK, (entity.camera.rect.x + 10, entity.camera.rect.y + 40, 200, 10))
+            # 体力条前景
+            stamina_width = int((entity.stamina / entity.max_stamina) * 200)
+            pygame.draw.rect(screen, globals.GREEN, (entity.camera.rect.x + 10, entity.camera.rect.y + 40, stamina_width, 10))
+            # 体力数值
+            utils.drawText(screen, f"Stamina: {int(entity.stamina)}/{entity.max_stamina}", entity.camera.rect.x + 10, entity.camera.rect.y + 55, globals.WHITE, 255)
 
         # unset clipping rectangle
         screen.set_clip(None)
@@ -363,6 +428,7 @@ class Intention:
         self.jump = False
         self.zoomIn = False
         self.zoomOut = False
+        self.run = False  # 新增：奔跑意图
 
 class Effect:
     def __init__(self, apply, timer, sound, end):
@@ -391,4 +457,9 @@ class Entity:
         self.acceleration = 0
         self.effect = None
         self.reset = resetEntity
+        # 新增：体力系统相关属性
+        self.stamina = 100  # 当前体力
+        self.max_stamina = 100  # 最大体力
+        self.can_double_jump = False  # 是否可以进行二段跳
+        self.is_running = False  # 是否正在奔跑
 
