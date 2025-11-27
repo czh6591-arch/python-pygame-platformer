@@ -176,6 +176,10 @@ def resetPlayer(entity):
     entity.direction = 'right'
     entity.animations.alpha = 255
     entity.effect = None
+    # 新增：重置体力系统相关属性
+    entity.stamina = entity.max_stamina
+    entity.can_double_jump = False
+    entity.is_running = False
 
 def makePlayer(x,y):
     entity = engine.Entity()
